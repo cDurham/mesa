@@ -64,6 +64,8 @@ struct pvr_bo {
    bool cacheable;
 };
 
+#define PVR_SUBALLOC_CACHE_MAX_BOS 4
+
 struct pvr_suballocator {
    /* Pointer to the pvr_device this allocator is associated with */
    struct pvr_device *device;
@@ -86,8 +88,11 @@ struct pvr_suballocator {
 
    /* Current buffer object where sub-allocations are made from */
    struct pvr_bo *bo;
-   /* Previous buffer that can be used when a new buffer object is needed */
-   struct pvr_bo *bo_cached;
+   /* Idle buffers to take from when a new buffer object is needed. The buffers
+    * of a finished submission come back together, so one slot is not enough.
+    */
+   struct pvr_bo *bo_cached[PVR_SUBALLOC_CACHE_MAX_BOS];
+   uint32_t bo_cached_count;
    /* Track from where to start the next sub-allocation */
    uint32_t next_offset;
 };

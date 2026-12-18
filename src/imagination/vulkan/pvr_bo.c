@@ -746,7 +746,8 @@ void pvr_bo_suballocator_init(struct pvr_suballocator *allocator,
 void pvr_bo_suballocator_fini(struct pvr_suballocator *allocator)
 {
    pvr_bo_free(allocator->device, allocator->bo);
-   pvr_bo_free(allocator->device, allocator->bo_cached);
+   for (uint32_t i = 0; i < allocator->bo_cached_count; i++)
+      pvr_bo_free(allocator->device, allocator->bo_cached[i]);
 
    simple_mtx_destroy(&allocator->mtx);
 }
@@ -908,21 +909,25 @@ VkResult pvr_bo_suballoc(struct pvr_suballocator *allocator,
 
    alloc_size = MAX2(aligned_size, ALIGN_POT(allocator->default_size, align));
 
-   if (allocator->bo_cached) {
-      struct pvr_winsys_bo *bo_cached = allocator->bo_cached->bo;
+   for (uint32_t i = allocator->bo_cached_count; i-- > 0 && !allocator->bo;) {
+      struct pvr_bo *cached = allocator->bo_cached[i];
+
+      if (alloc_size > cached->bo->size)
+         continue;
+
+      allocator->bo_cached[i] =
+         allocator->bo_cached[--allocator->bo_cached_count];
 
       bool retained = true;
       result = VK_SUCCESS;
       if (allocator->device->ws->ops->buffer_set_purgeable)
-         result = allocator->device->ws->ops->buffer_set_purgeable(bo_cached, false, &retained);
-      if (result == VK_SUCCESS && retained && alloc_size <= bo_cached->size) {
-         allocator->bo = allocator->bo_cached;
+         result = allocator->device->ws->ops->buffer_set_purgeable(cached->bo, false, &retained);
+      if (result == VK_SUCCESS && retained) {
+         allocator->bo = cached;
          pvr_suballoc_log_bo_add(allocator, allocator->bo);
       } else {
-         pvr_bo_free(allocator->device, allocator->bo_cached);
+         pvr_bo_free(allocator->device, cached);
       }
-
-      allocator->bo_cached = NULL;
    }
 
    if (!allocator->bo) {
@@ -980,9 +985,11 @@ void pvr_bo_suballoc_free(struct pvr_suballoc_bo *suballoc_bo)
       pvr_suballoc_log_bo_remove(suballoc_bo->allocator, suballoc_bo->bo);
 
    if (p_atomic_read(&suballoc_bo->bo->ref_count) == 1 &&
-       !suballoc_bo->allocator->bo_cached &&
+       suballoc_bo->allocator->bo_cached_count < PVR_SUBALLOC_CACHE_MAX_BOS &&
        suballoc_bo->bo->bo->size <= pvr_suballoc_cache_max(suballoc_bo->allocator)) {
-      suballoc_bo->allocator->bo_cached = suballoc_bo->bo;
+      struct pvr_suballocator *allocator = suballoc_bo->allocator;
+
+      allocator->bo_cached[allocator->bo_cached_count++] = suballoc_bo->bo;
       if (suballoc_bo->allocator->device->ws->ops->buffer_set_purgeable) {
          bool retained;
          VkResult ignored = suballoc_bo->allocator->device->ws->ops->buffer_set_purgeable(
