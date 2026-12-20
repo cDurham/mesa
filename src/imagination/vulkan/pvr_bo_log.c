@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "pvr_bo_log.h"
 
+#include <dlfcn.h>
+#include <execinfo.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -349,6 +351,155 @@ static void summary_locked(struct pvr_bo_log *log, const char *why, bool tables)
 
 }
 
+#define PIECE_STACK_MAX 16
+
+struct piece_stack {
+   uint32_t id;
+   void *pc[PIECE_STACK_MAX];
+};
+
+static struct list_head pieces = { &pieces, &pieces };
+static simple_mtx_t pieces_mutex = SIMPLE_MTX_INITIALIZER;
+static struct hash_table *piece_stacks;
+static FILE *pieces_file;
+static bool pieces_checked;
+static unsigned pieces_seq;
+DEBUG_GET_ONCE_OPTION(pvr_bo_log_pieces, "PVR_BO_LOG_PIECES", NULL)
+DEBUG_GET_ONCE_NUM_OPTION(pvr_bo_log_pieces_depth, "PVR_BO_LOG_PIECES_DEPTH", 12)
+
+static uint32_t piece_stack_hash(const void *key)
+{
+   return _mesa_hash_data(key, sizeof(((struct piece_stack *)0)->pc));
+}
+
+static bool piece_stack_equal(const void *a, const void *b)
+{
+   return !memcmp(a, b, sizeof(((struct piece_stack *)0)->pc));
+}
+
+static FILE *pieces_out_locked(void)
+{
+   if (!pieces_checked) {
+      const char *prefix = debug_get_option_pvr_bo_log_pieces();
+      pieces_checked = true;
+      if (prefix) {
+         char path[512];
+         snprintf(path, sizeof(path), "%s.%ld", prefix, (long)getpid());
+         pieces_file = fopen(path, "w");
+         piece_stacks = _mesa_hash_table_create(NULL, piece_stack_hash, piece_stack_equal);
+         if (!piece_stacks && pieces_file) {
+            fclose(pieces_file);
+            pieces_file = NULL;
+         }
+      }
+   }
+   return pieces_file;
+}
+
+void pvr_bo_log_piece_add(struct pvr_suballoc_bo *sub)
+{
+   sub->log_link.next = NULL;
+   if (likely(!sub->allocator->device->bo_log))
+      return;
+
+   void *pc[PIECE_STACK_MAX + 2] = { 0 };
+   const int depth = CLAMP(debug_get_option_pvr_bo_log_pieces_depth(), 1, PIECE_STACK_MAX);
+
+   simple_mtx_lock(&pieces_mutex);
+   FILE *f = pieces_out_locked();
+   if (!f) {
+      simple_mtx_unlock(&pieces_mutex);
+      return;
+   }
+
+   backtrace(pc, depth + 2);
+   struct hash_entry *he = _mesa_hash_table_search(piece_stacks, pc + 2);
+   if (!he) {
+      struct piece_stack *st = calloc(1, sizeof(*st));
+      if (!st) {
+         simple_mtx_unlock(&pieces_mutex);
+         return;
+      }
+      memcpy(st->pc, pc + 2, sizeof(st->pc));
+      st->id = _mesa_hash_table_num_entries(piece_stacks) + 1;
+      he = _mesa_hash_table_insert(piece_stacks, st->pc, st);
+      if (!he) {
+         free(st);
+         simple_mtx_unlock(&pieces_mutex);
+         return;
+      }
+      fprintf(f, "s %u", st->id);
+      for (unsigned i = 0; i < PIECE_STACK_MAX && st->pc[i]; i++) {
+         Dl_info info;
+         if (dladdr(st->pc[i], &info) && info.dli_fname) {
+            const char *base = strrchr(info.dli_fname, '/');
+            fprintf(f, " %s+0x%" PRIxPTR, base ? base + 1 : info.dli_fname,
+                    (uintptr_t)st->pc[i] - (uintptr_t)info.dli_fbase);
+         } else {
+            fprintf(f, " ?+%p", st->pc[i]);
+         }
+      }
+      fputc('\n', f);
+   }
+   sub->log_stack = ((struct piece_stack *)he->data)->id;
+   sub->log_ns = os_time_get_nano();
+   list_addtail(&sub->log_link, &pieces);
+   simple_mtx_unlock(&pieces_mutex);
+}
+
+void pvr_bo_log_piece_remove(struct pvr_suballoc_bo *sub)
+{
+   if (likely(!sub->log_link.next))
+      return;
+
+   simple_mtx_lock(&pieces_mutex);
+   list_del(&sub->log_link);
+   simple_mtx_unlock(&pieces_mutex);
+}
+
+static void pieces_dump(struct pvr_bo_log *log)
+{
+   const struct {
+      const char *name;
+      struct pvr_suballocator *allocator;
+   } suballocators[] = {
+      { "general", &log->device->suballoc_general },
+      { "pds", &log->device->suballoc_pds },
+      { "transfer", &log->device->suballoc_transfer },
+      { "usc", &log->device->suballoc_usc },
+      { "vis_test", &log->device->suballoc_vis_test },
+      { "cmd_general", &log->device->suballoc_cmd_general },
+      { "cmd_pds", &log->device->suballoc_cmd_pds },
+      { "cmd_usc", &log->device->suballoc_cmd_usc },
+   };
+
+   simple_mtx_lock(&pieces_mutex);
+   FILE *f = pieces_out_locked();
+   if (!f) {
+      simple_mtx_unlock(&pieces_mutex);
+      return;
+   }
+
+   const uint64_t now = os_time_get_nano();
+   fprintf(f, "dump %u mono_ms=%" PRIu64 " device=%p\n", ++pieces_seq,
+           now / 1000000, (void *)log->device);
+   for (unsigned i = 0; i < ARRAY_SIZE(suballocators); i++) {
+      const struct pvr_suballocator *a = suballocators[i].allocator;
+      fprintf(f, "a %p %s cur=%p cached=%p bos=%u\n", (void *)a, suballocators[i].name,
+              (void *)a->bo, (void *)a->bo_cached, p_atomic_read(&a->live_bos));
+   }
+   list_for_each_entry (struct pvr_suballoc_bo, sub, &pieces, log_link) {
+      if (sub->allocator->device != log->device)
+         continue;
+      fprintf(f, "p %p %p %" PRIu64 " %" PRIu64 " %u %" PRIu64 " %u\n",
+              (void *)sub->allocator, (void *)sub->bo, (uint64_t)sub->bo->bo->size,
+              sub->offset, sub->size, (now - sub->log_ns) / 1000000, sub->log_stack);
+   }
+   fprintf(f, "end %u\n", pieces_seq);
+   fflush(f);
+   simple_mtx_unlock(&pieces_mutex);
+}
+
 static void summary_period_locked(struct pvr_bo_log *log)
 {
    if (!PVR_IS_DEBUG_SET(BO_LOG))
@@ -361,6 +512,7 @@ static void summary_period_locked(struct pvr_bo_log *log)
    const uint64_t now = os_time_get_nano();
    if ((now - log->last_summary_ns) / 1000000000ULL >= (uint64_t)period_s) {
       summary_locked(log, "period", true);
+      pieces_dump(log);
       log->last_summary_ns = now;
    }
 }
