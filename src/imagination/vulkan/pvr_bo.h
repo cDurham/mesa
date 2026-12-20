@@ -106,6 +106,10 @@ struct pvr_suballoc_bo {
    pvr_dev_addr_t dev_addr;
    uint64_t offset;
    uint32_t size;
+
+   struct list_head log_link;
+   uint64_t log_ns;
+   uint32_t log_stack;
 };
 
 /**

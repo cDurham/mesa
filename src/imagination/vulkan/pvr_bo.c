@@ -862,6 +862,7 @@ VkResult pvr_bo_suballoc(struct pvr_suballocator *allocator,
       if (zero_on_alloc)
          memset(pvr_bo_suballoc_get_map_addr(suballoc_bo), 0, aligned_size);
 
+      pvr_bo_log_piece_add(suballoc_bo);
       *suballoc_bo_out = suballoc_bo;
       simple_mtx_unlock(&allocator->mtx);
       return VK_SUCCESS;
@@ -894,6 +895,7 @@ VkResult pvr_bo_suballoc(struct pvr_suballocator *allocator,
          if (zero_on_alloc)
             memset(pvr_bo_suballoc_get_map_addr(suballoc_bo), 0, aligned_size);
 
+         pvr_bo_log_piece_add(suballoc_bo);
          *suballoc_bo_out = suballoc_bo;
          simple_mtx_unlock(&allocator->mtx);
 
@@ -954,6 +956,7 @@ VkResult pvr_bo_suballoc(struct pvr_suballocator *allocator,
    if (zero_on_alloc)
       memset(pvr_bo_suballoc_get_map_addr(suballoc_bo), 0, aligned_size);
 
+   pvr_bo_log_piece_add(suballoc_bo);
    *suballoc_bo_out = suballoc_bo;
    simple_mtx_unlock(&allocator->mtx);
 
@@ -974,6 +977,7 @@ void pvr_bo_suballoc_free(struct pvr_suballoc_bo *suballoc_bo)
 
    simple_mtx_lock(&suballoc_bo->allocator->mtx);
 
+   pvr_bo_log_piece_remove(suballoc_bo);
    if (unlikely(suballoc_bo->allocator->device->bo_log))
       p_atomic_add(&suballoc_bo->allocator->live_bytes, -(uint64_t)suballoc_bo->size);
    if (p_atomic_read(&suballoc_bo->bo->ref_count) == 1)
