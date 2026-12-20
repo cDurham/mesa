@@ -11,6 +11,7 @@ struct pvr_buffer;
 struct pvr_device;
 struct pvr_device_memory;
 struct pvr_image;
+struct pvr_suballoc_bo;
 struct pvr_winsys_heap;
 
 void pvr_bo_log_device_init(struct pvr_device *device);
@@ -41,5 +42,9 @@ void pvr_bo_log_buffer(struct pvr_device *device,
                        const struct pvr_device_memory *mem,
                        uint64_t offset);
 void pvr_bo_log_unbind(struct pvr_device *device, const void *object);
+/* PVR_BO_LOG_PIECES=<prefix>: every live sub-allocation with its allocation
+ * stack, written to <prefix>.<pid> at each period summary */
+void pvr_bo_log_piece_add(struct pvr_suballoc_bo *sub);
+void pvr_bo_log_piece_remove(struct pvr_suballoc_bo *sub);
 
 #endif /* PVR_BO_LOG_H */
