@@ -109,6 +109,32 @@ texture_handle_residency(struct zink_context *ctx, struct zink_bindless_descript
 static void
 image_handle_residency(struct zink_context *ctx, struct zink_bindless_descriptor *bd, unsigned paccess, bool resident);
 
+/* a program is owned by its shaders, and shaders are shared between contexts:
+ * without this the programs of a destroyed context live until a shader dies
+ */
+static void
+release_gfx_program(struct zink_screen *screen, struct zink_gfx_program *prog)
+{
+   unsigned refs = 0;
+
+   for (unsigned i = 0; i < ARRAY_SIZE(prog->shaders); i++) {
+      struct zink_shader *shader = prog->shaders[i];
+      if (!shader)
+         continue;
+      simple_mtx_lock(&shader->lock);
+      struct set_entry *entry = _mesa_set_search(shader->programs, prog);
+      if (entry) {
+         _mesa_set_remove(shader->programs, entry);
+         refs++;
+      }
+      simple_mtx_unlock(&shader->lock);
+   }
+   while (refs--) {
+      struct zink_gfx_program *tmp = prog;
+      zink_gfx_program_reference(screen, &tmp, NULL);
+   }
+}
+
 static void
 zink_context_destroy(struct pipe_context *pctx)
 {
@@ -174,6 +200,8 @@ zink_context_destroy(struct pipe_context *pctx)
          struct zink_program *pg = entry->data;
          zink_program_finish(ctx, pg);
          pg->removed = true;
+         _mesa_hash_table_remove(&ctx->program_cache[i], entry);
+         release_gfx_program(screen, (struct zink_gfx_program *)pg);
       }
       simple_mtx_unlock((&ctx->program_lock[i]));
    }
@@ -184,6 +212,8 @@ zink_context_destroy(struct pipe_context *pctx)
          struct zink_program *pg = entry->data;
          zink_program_finish(ctx, pg);
          pg->removed = true;
+         _mesa_hash_table_remove(&ctx->mesh_cache[i], entry);
+         release_gfx_program(screen, (struct zink_gfx_program *)pg);
       }
       simple_mtx_unlock((&ctx->mesh_lock[i]));
    }
