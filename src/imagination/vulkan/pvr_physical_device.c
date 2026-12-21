@@ -1420,10 +1420,12 @@ VkResult pvr_physical_device_init(struct pvr_physical_device *pdevice,
       supported_features.colorWriteEnable = false; PVR_G5P_HOOK(release9_features, supported_features)
    }
    /*
-    * G9P: host image copies through the driver's CPU copies (all its memory
-    * is CPU-visible; pvr_arch_g9p_transfer.c)
+    * Host image copies through the CPU copies of the driver's transfers (all
+    * this memory is CPU-visible): G9P's (pvr_arch_g9p_transfer.c), and G5P's
+    * and the A7's (pvr_arch_g5p_layout.c)
     */
-   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p)) {
+   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p) ||
+       PVR_HAS_FEATURE(&pdevice->dev_info, apple_g5p)) {
       static const VkImageLayout g9p_host_copy_layouts[] = {
          VK_IMAGE_LAYOUT_GENERAL,
          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -1440,7 +1442,17 @@ VkResult pvr_physical_device_init(struct pvr_physical_device *pdevice,
       supported_features.hostImageCopy = true;
       supported_properties.copySrcLayoutCount = ARRAY_SIZE(g9p_host_copy_layouts);
       supported_properties.pCopySrcLayouts = (VkImageLayout *)g9p_host_copy_layouts;
-
+      supported_properties.copyDstLayoutCount = ARRAY_SIZE(g9p_host_copy_layouts);
+      supported_properties.pCopyDstLayouts = (VkImageLayout *)g9p_host_copy_layouts;
+      /* names the image layouts (pvr_image.c); change it when they change */
+      memcpy(supported_properties.optimalTilingLayoutUUID,
+             PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p)   ? "G9P layout 1\0\0\0\0"
+             : PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3) ? "G3 layout 1\0\0\0\0\0"
+                                                              : "G5P layout 1\0\0\0\0",
+             VK_UUID_SIZE);
+      supported_properties.identicalMemoryTypeRequirements = true;
+   }
+   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p)) {
       /*
        * Per-pipeline buffer robustness: the compiler bounds every buffer access
        * by default and skips the bounds where a pipeline disables them
@@ -1457,11 +1469,6 @@ VkResult pvr_physical_device_init(struct pvr_physical_device *pdevice,
          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS;
       supported_properties.defaultRobustnessImages =
          VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_ROBUST_IMAGE_ACCESS;
-      supported_properties.copyDstLayoutCount = ARRAY_SIZE(g9p_host_copy_layouts);
-      supported_properties.pCopyDstLayouts = (VkImageLayout *)g9p_host_copy_layouts;
-      /* names the image layouts (pvr_image.c); change it when they change */
-      memcpy(supported_properties.optimalTilingLayoutUUID, "G9P layout 1\0\0\0\0", VK_UUID_SIZE);
-      supported_properties.identicalMemoryTypeRequirements = true;
    }
    PVR_G5P_HOOK(texel_limits, pdevice, &supported_properties)
    /* The A7 takes the A8's buffer views (pvr_arch_image.c: a linear image PVR_G5P_TBO_WIDTH wide) but reads them

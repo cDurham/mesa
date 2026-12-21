@@ -38,6 +38,13 @@ struct pvr_unbound_deferred_clear;
 
 VkFormat pvr_get_raw_copy_format(VkFormat format);
 
+/* VK_EXT_host_image_copy on G5P: one layer of a level of @image, as the transfers describe it */
+void pvr_host_copy_surface(struct pvr_device *device,
+                           const struct pvr_image *image,
+                           const VkImageSubresourceLayers *sub,
+                           uint32_t layer,
+                           struct pvr_transfer_cmd_surface *surface);
+
 VkResult
 pvr_copy_or_resolve_color_image_region(struct pvr_cmd_buffer *cmd_buffer,
                                        const struct pvr_image *src,

@@ -583,6 +583,22 @@ end_cmd_blit_image2:
    PVR_TRACE_END_TRANSFER(cmd_buffer);
 }
 
+void pvr_host_copy_surface(struct pvr_device *device,
+                           const struct pvr_image *image,
+                           const VkImageSubresourceLayers *sub,
+                           uint32_t layer,
+                           struct pvr_transfer_cmd_surface *surface)
+{
+   const VkOffset3D offset = { 0 };
+   const VkExtent3D extent = { 0 };
+   VkRect2D rect;
+
+   memset(surface, 0, sizeof(*surface));
+   pvr_setup_transfer_surface(device, surface, &rect, image, sub->baseArrayLayer + layer,
+                              sub->mipLevel, &offset, &extent, 0.0f, image->vk.format,
+                              sub->aspectMask);
+}
+
 static VkFormat pvr_get_copy_format(VkFormat format,
                                     VkImageAspectFlagBits aspect)
 {

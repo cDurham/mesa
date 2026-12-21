@@ -446,10 +446,11 @@ pvr_get_image_format_features2(struct pvr_physical_device *pdevice,
        vk_tiling != VK_IMAGE_TILING_OPTIMAL)
       flags = 0;
    /*
-    * G9P: colour images the driver copies can be copied from the host too; not
-    * compressed ones (the host copies address texels, not blocks)
+    * G9P, G5P and the A7: colour images the driver copies can be copied from the
+    * host too; not compressed ones (the host copies address texels, not blocks)
     */
-   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p) && vk_format_is_color(vk_format) &&
+   if ((PVR_HAS_FEATURE(&pdevice->dev_info, apple_g9p) ||
+        PVR_HAS_FEATURE(&pdevice->dev_info, apple_g5p)) && vk_format_is_color(vk_format) &&
        !vk_format_is_compressed(vk_format) && (flags & VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT))
       flags |= VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT_EXT;
    PVR_G5P_HOOK(ds_format_features, pdevice, vk_format, flags)
@@ -826,7 +827,7 @@ pvr_get_image_format_properties(struct pvr_physical_device *pdevice,
       const VkImageUsageFlags transfer_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-      /* Host copies (G9P) handle 2D layouts only */
+      /* Host copies handle 2D layouts only */
       if (usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT) {
          result = vk_error(pdevice, VK_ERROR_FORMAT_NOT_SUPPORTED);
          goto err_unsupported_format;

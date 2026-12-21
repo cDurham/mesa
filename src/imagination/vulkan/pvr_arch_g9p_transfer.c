@@ -42,6 +42,8 @@
 
 #include "pvr_buffer.h"
 #include "pvr_cmd_buffer.h"
+#include "pvr_g5p_layout.h"
+#include "pvr_blit.h"
 #include "pvr_physical_device.h"
 #include "pvr_device.h"
 #include "pvr_entrypoints.h"
@@ -1389,6 +1391,37 @@ host_memory_surface(const struct pvr_image *image, const void *ptr, uint32_t row
    surface_samples(out, 1);
 }
 
+/* G5P and the A7: their transfers' CPU copies, which know their layouts (pvr_arch_g5p_layout.c) */
+static VkResult
+g5p_host_copy(struct pvr_device *device, const struct pvr_image *image, bool to_image,
+              VkHostImageCopyFlags flags, const void *ptr, uint32_t row_length,
+              uint32_t image_height, const VkImageSubresourceLayers *sub, const VkOffset3D *offset,
+              const VkExtent3D *extent)
+{
+   const uint32_t layers = vk_image_subresource_layer_count(&image->vk, sub);
+   size_t size = (size_t)(row_length ? row_length : extent->width) *
+                 (image_height ? image_height : extent->height) *
+                 vk_format_get_blocksize(image->vk.format);
+   size_t raw_size = 0;
+
+   if (flags & VK_HOST_IMAGE_COPY_MEMCPY_BIT) {
+      const VkImageSubresource s = { sub->aspectMask, sub->mipLevel, sub->baseArrayLayer };
+      VkSubresourceLayout info;
+
+      pvr_get_image_subresource_layout(image, &s, &info);
+      size = raw_size = info.size;
+   }
+   for (uint32_t l = 0; l < layers; l++) {
+      struct pvr_transfer_cmd_surface surface;
+
+      pvr_host_copy_surface(device, image, sub, l, &surface);
+      if (!pvr_arch_g5p_host_copy(device, &surface, to_image, (uint8_t *)ptr + l * size, row_length,
+                                  image_height, raw_size, offset, extent))
+         return vk_error(device, VK_ERROR_MEMORY_MAP_FAILED);
+   }
+   return VK_SUCCESS;
+}
+
 static VkResult
 host_copy(struct pvr_device *device, const struct pvr_image *image, bool to_image,
           VkHostImageCopyFlags flags, const void *ptr, uint32_t row_length,
@@ -1396,6 +1429,10 @@ host_copy(struct pvr_device *device, const struct pvr_image *image, bool to_imag
           const VkExtent3D *extent)
 {
    const uint32_t layers = vk_image_subresource_layer_count(&image->vk, sub);
+
+   if (PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g5p))
+      return g5p_host_copy(device, image, to_image, flags, ptr, row_length, image_height, sub, offset,
+                           extent);
 
    for (uint32_t l = 0; l < layers; l++) {
       struct surface img, mem;
@@ -1502,6 +1539,15 @@ PVR_PER_ARCH(CopyImageToImage)(VkDevice _device, const VkCopyImageToImageInfo *i
       for (uint32_t l = 0; l < layers; l++) {
          struct surface src, dst;
 
+         if (PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g5p)) {
+            struct pvr_transfer_cmd_surface s, d;
+
+            pvr_host_copy_surface(device, src_image, &r->srcSubresource, l, &s);
+            pvr_host_copy_surface(device, dst_image, &r->dstSubresource, l, &d);
+            if (!pvr_arch_g5p_host_copy_images(device, &s, &d, &r->srcOffset, &r->dstOffset, &r->extent))
+               return vk_error(device, VK_ERROR_MEMORY_MAP_FAILED);
+            continue;
+         }
          if (!host_image_surface(device, src_image, &r->srcSubresource, l, &src) ||
              !host_image_surface(device, dst_image, &r->dstSubresource, l, &dst))
             return vk_error(device, VK_ERROR_MEMORY_MAP_FAILED);

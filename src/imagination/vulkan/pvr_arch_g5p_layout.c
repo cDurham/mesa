@@ -1062,6 +1062,56 @@ g5p_run(struct pvr_device *device, const struct pvr_transfer_cmd *cmd)
    return true;
 }
 
+bool
+PVR_PER_ARCH(g5p_host_copy)(struct pvr_device *device, const struct pvr_transfer_cmd_surface *image_surface,
+                            bool to_image, void *host, uint32_t row_length, uint32_t rows, size_t raw_size,
+                            const VkOffset3D *offset, const VkExtent3D *extent)
+{
+   struct g5p_surface img, mem;
+
+   if (!g5p_surface_init(device, image_surface, &img))
+      return false;
+   if (raw_size) {
+      if (raw_size > img.available)
+         return false;
+      memcpy(to_image ? img.base : host, to_image ? host : img.base, raw_size);
+      return true;
+   }
+   mem = (struct g5p_surface){
+      .base = host,
+      .format = img.format,
+      .bpp = img.bpp,
+      .cpp = img.cpp,
+      .stride = row_length ? row_length : extent->width,
+      .height = rows ? rows : extent->height,
+      .blocks = img.blocks,
+   };
+   mem.width = mem.twiddle_width = mem.stride;
+   mem.twiddle_height = mem.height;
+   mem.available = (uint64_t)mem.stride * mem.height * mem.bpp;
+
+   const VkRect2D at_image = { { offset->x, offset->y }, { extent->width, extent->height } };
+   const VkRect2D at_memory = { { 0, 0 }, { extent->width, extent->height } };
+   const struct pvr_rect_mapping m = { .src_rect = to_image ? at_memory : at_image,
+                                       .dst_rect = to_image ? at_image : at_memory };
+
+   return g5p_copy(&m, to_image ? &mem : &img, to_image ? &img : &mem, false);
+}
+
+bool
+PVR_PER_ARCH(g5p_host_copy_images)(struct pvr_device *device, const struct pvr_transfer_cmd_surface *src,
+                                   const struct pvr_transfer_cmd_surface *dst, const VkOffset3D *src_offset,
+                                   const VkOffset3D *dst_offset, const VkExtent3D *extent)
+{
+   const struct pvr_rect_mapping m = {
+      .src_rect = { { src_offset->x, src_offset->y }, { extent->width, extent->height } },
+      .dst_rect = { { dst_offset->x, dst_offset->y }, { extent->width, extent->height } },
+   };
+   struct g5p_surface s, d;
+
+   return g5p_surface_init(device, src, &s) && g5p_surface_init(device, dst, &d) && g5p_copy(&m, &s, &d, false);
+}
+
 /* One surface of a refused transfer, for the error line */
 static int
 g5p_describe_surface(char *out, size_t n, const char *what, const struct pvr_transfer_cmd_surface *s)

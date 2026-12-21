@@ -32,6 +32,18 @@ struct pvr_g5p_job;
 void PVR_PER_ARCH(g5p_small_level_copy)(struct pvr_device *device, const struct pvr_g5p_job *g);
 #   define pvr_arch_g5p_small_level_copy PVR_PER_ARCH(g5p_small_level_copy)
 
+struct pvr_transfer_cmd_surface;
+/* VK_EXT_host_image_copy: @extent texels between host memory and @image_surface at @offset, on the calling
+ * thread; with @raw_size the surface's first @raw_size bytes as they are laid out */
+bool PVR_PER_ARCH(g5p_host_copy)(struct pvr_device *device, const struct pvr_transfer_cmd_surface *image_surface,
+                                 bool to_image, void *host, uint32_t row_length, uint32_t rows, size_t raw_size,
+                                 const VkOffset3D *offset, const VkExtent3D *extent);
+bool PVR_PER_ARCH(g5p_host_copy_images)(struct pvr_device *device, const struct pvr_transfer_cmd_surface *src,
+                                        const struct pvr_transfer_cmd_surface *dst, const VkOffset3D *src_offset,
+                                        const VkOffset3D *dst_offset, const VkExtent3D *extent);
+#   define pvr_arch_g5p_host_copy PVR_PER_ARCH(g5p_host_copy)
+#   define pvr_arch_g5p_host_copy_images PVR_PER_ARCH(g5p_host_copy_images)
+
 #endif /* PVR_PER_ARCH */
 
 #endif /* PVR_G5P_LAYOUT_H */
